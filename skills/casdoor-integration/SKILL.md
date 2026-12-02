@@ -23,28 +23,61 @@ npx skills add ayflying/ai-skills --skill casdoor-integration
 GET <CASDOOR_ENDPOINT>/login/oauth/authorize
   ?client_id=<ID>
   &response_type=code
-  &redirect_uri=<已登记的可信回调地址>
+  &redirect_uri=<由网关自动获取的回调地址>
   &scope=read:users+openid+profile+email
   &state=<随机字符串>
   &nonce=<绑定当前登录事务的随机值>
 ```
 
-**重要**：使用密码学安全随机数生成 `state` 和 OIDC `nonce`，按登录事务保存在服务端会话中，绑定浏览器会话、选定的回调地址和短有效期。构造查询参数时使用 URL 编码，不手工拼接用户输入。
+**重要**：使用密码学安全随机数生成 `state` 和 OIDC `nonce`，按登录事务保存在服务端会话中，绑定浏览器会话、本次派生的回调地址和短有效期。构造查询参数时使用 URL 编码，不手工拼接用户输入。
 
-**回调地址必须来自可信配置**：
+**回调地址通过网关自动获取（不要写死或手动填写）**：
 
-在 Casdoor 后台逐一登记允许的完整回调 URL（包括协议、域名、端口和路径），不要用通配符放宽边界。多域名部署仅从服务端白名单选择，不直接信任 `Host`、`Referer` 或 `X-Forwarded-*`。确需代理头时，只接受已配置可信代理覆盖的值，再做完整白名单校验。
+不要在项目代码、配置文件或环境变量中硬编码/手动填写固定回调域名（如 `CALLBACK_URL`、`CALLBACK_URLS`），否则后续修改或新增项目域名时还需要同步修改项目配置。固定回调路径（如 `/auth/casdoor/callback`），**协议与域名（含端口）自动通过网关透传的请求头动态派生**：
+
+1. **优先读取可信网关透传头**：由前置网关/反向代理（Nginx、Caddy、Traefik、宝塔反代等）强制覆写并透传 `X-Forwarded-Proto` 和 `X-Forwarded-Host`；本地开发无网关直连时，自动回退为当前请求的协议与 `Host`。禁止从 `Referer` 拼接回调地址。
+2. **网关覆写与格式校验**：网关层必须用自身真实值覆盖客户端传入的 `X-Forwarded-*`（禁止透传客户端伪造值）；后端可按可信代理 IP/网段（与项目域名无关，改域名无需调整）采信代理头，并对 `host[:port]` 做严格格式校验（拒绝多值逗号、空白、路径或 `@` 等非法字符）。
+3. **登录事务绑定同一回调地址**：授权跳转阶段派生出 `redirect_uri` 后存入当前登录事务；回调换 Token 时直接复用事务中保存的值，确保前后严格一致。
+4. **由 Casdoor 后台统一兜底**：最终允许跳转的回调范围由 Casdoor 后台 `Redirect URLs`（精确地址或通配规则）控制，应用侧不再重复维护硬编码域名表。
 
 ```python
-CALLBACK_URLS = {
-    "production": "https://app.example.com/auth/casdoor/callback",
-    "development": "http://localhost:8000/auth/casdoor/callback",
-}
+import re
+from urllib.parse import urlsplit
+
+HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(?::\d{1,5})?$|^\[[0-9A-Fa-f:]+\](?::\d{1,5})?$")
+CALLBACK_PATH = "/auth/casdoor/callback"
 
 
-def get_callback_url(deployment: str) -> str:
-    # deployment 来自服务端部署配置，不是浏览器参数或请求头
-    return CALLBACK_URLS[deployment]
+def get_callback_url(request, from_trusted_gateway: bool = True) -> str:
+    """从可信网关透传头自动派生回调地址，本地直连时回退当前请求 Host。"""
+    if from_trusted_gateway:
+        scheme = (request.headers.get("X-Forwarded-Proto") or "").strip().lower()
+        host = (request.headers.get("X-Forwarded-Host") or "").strip()
+    else:
+        scheme = ""
+        host = ""
+
+    # 无网关头（如本地开发直连）时自动回退当前请求协议与 Host
+    scheme = scheme or getattr(request, "scheme", "https").lower()
+    host = host or (request.headers.get("Host") or "").strip()
+
+    if scheme not in ("http", "https"):
+        raise ValueError("非法的请求协议头")
+    if not host or "," in host or not HOST_RE.fullmatch(host):
+        raise ValueError("非法的回调主机头")
+
+    parsed = urlsplit(f"{scheme}://{host}{CALLBACK_PATH}")
+    if not parsed.hostname:
+        raise ValueError("无法解析回调域名")
+    return parsed.geturl()
+```
+
+网关层转发头示例（Nginx，强制覆写防止客户端伪造）：
+
+```nginx
+proxy_set_header Host $http_host;
+proxy_set_header X-Forwarded-Host $http_host;
+proxy_set_header X-Forwarded-Proto $scheme;
 ```
 
 ### 第二步：回调处理 (Code Exchange)
@@ -62,7 +95,7 @@ def get_callback_url(deployment: str) -> str:
   "client_id": "...",
   "client_secret": "...",
   "code": "...",
-  "redirect_uri": "<与授权请求完全一致的可信回调URL>"
+  "redirect_uri": "<与授权请求事务中保存完全一致的回调URL>"
 }
 ```
 
@@ -160,10 +193,10 @@ def save_session(sid, session_data):
 
 ## 5. 回调 401 错误排查清单
 
-1. **可信回调一致**：授权、Token 交换及后台登记使用相同的完整回调 URL；域名只从服务端白名单选择，不能为排错而接受任意请求头或通配域名。检查会话 Cookie 能否回传、`state` 是否已过期或被消费，以及 Token 的 issuer、受众和 nonce 是否正确。
+1. **网关回调头与事务一致**：确认前置网关正确覆写透传了 `X-Forwarded-Proto` 和 `X-Forwarded-Host`（且仅含单值合法 `host[:port]`），授权请求与 Token 交换复用登录事务内保存的同一 `redirect_uri`，且 Casdoor 后台 `Redirect URLs` 允许当前访问域名（精确地址或通配规则）。同时检查会话 Cookie 能否回传、`state` 是否已过期或被消费，以及 Token 的 issuer、受众和 nonce 是否正确。
 2. **容器内网络**: 确保后端容器能访问 Casdoor 服务器
 3. **Secret 转义**: 检查 `clientSecret` 是否包含特殊字符导致转义错误
-4. **协议匹配**: `http` 与 `https` 必须与 Casdoor 后台配置完全匹配
+4. **协议匹配**: 检查网关透传的 `X-Forwarded-Proto`（`http` 与 `https`）是否与对外访问协议及 Casdoor 后台配置完全匹配
 
 ## 6. 前端构建陷阱
 

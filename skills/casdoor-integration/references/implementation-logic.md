@@ -10,7 +10,7 @@
 **参数清单：**
 - `client_id`: 必填。
 - `response_type`: 必填，固定为 `code`。
-- `redirect_uri`: 必填，从服务端精确白名单选择并在 Casdoor 后台登记，不从 Host、Referer 或任意代理头拼接。
+- `redirect_uri`: 必填。**不要在代码或环境变量中写死或手动填写固定域名**；由可信网关覆写透传的 `X-Forwarded-Proto` 与 `X-Forwarded-Host`（无网关的本地开发直连回退当前请求协议与 `Host`）拼接固定回调路径自动派生，禁止从 `Referer` 拼接。后端须做 `host[:port]` 格式校验并将派生结果存入当前登录事务，最终允许范围由 Casdoor 后台 `Redirect URLs` 兜底。
 - `scope`: 必填，推荐 `read:users+openid+profile+email`。
 - `state`: 必填，密码学安全随机值，绑定服务端会话、独立事务、回调地址及短有效期。
 - `nonce`: OIDC 登录时生成并保存在同一事务，用于校验 ID Token。
@@ -31,7 +31,7 @@ Casdoor 成功后会重定向回您的 `redirect_uri`，并携带 code 和 state
   "client_id": "...",
   "client_secret": "...",
   "code": "...",
-  "redirect_uri": "<与授权请求完全一致的可信回调URL>"
+  "redirect_uri": "<与授权请求事务中保存完全一致的回调URL>"
 }
 ```
 
@@ -53,4 +53,4 @@ Casdoor 成功后会重定向回您的 `redirect_uri`，并携带 code 和 state
 
 - **网络连接超时**: 设置合理的超时时间，建议 5-10 秒。
 - **证书验证**：所有环境均开启 HTTPS 证书校验，自签名部署配置可信 CA；ID Token 签名验证是建立会话前的强制步骤，不能只解析载荷。
-- **重定向回跳保护**: 验证 `redirect_uri` 与 Casdoor 后台配置是否完全匹配。
+- **网关透传与回调匹配**: 确保网关强制覆盖透传 `X-Forwarded-Proto` / `X-Forwarded-Host`，授权与回调换 Token 复用登录事务中的同一 `redirect_uri`，且与 Casdoor 后台 `Redirect URLs` 匹配。

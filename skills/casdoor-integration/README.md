@@ -21,7 +21,7 @@ npx skills add ayflying/ai-skills --skill casdoor-integration
 
 ## 安全边界
 
-使用服务端登记的精确回调地址；state 绑定会话并一次性校验消费；建立会话前强制验签及校验 Token claims。账号关联需证明归属，身份与组/角色映射必须保留 issuer、组织及租户作用域。具体规则和示例见 [技能正文](SKILL.md)。
+回调域名通过可信网关透传的 `X-Forwarded-Proto` / `X-Forwarded-Host`（本地直连回退 `Host`）自动派生，不在项目里硬编码或手动填写固定域名，由网关覆写转发头、后端格式校验、登录事务绑定与 Casdoor 后台回调列表共同兜底；state 绑定会话并一次性校验消费；建立会话前强制验签及校验 Token claims。账号关联需证明归属，身份与组/角色映射必须保留 issuer、组织及租户作用域。具体规则和示例见 [技能正文](SKILL.md)。
 
 ## 详细资源
 
