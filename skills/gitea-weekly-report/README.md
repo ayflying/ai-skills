@@ -1,6 +1,6 @@
 # gitea-weekly-report
 
-生成一个或多个 Gitea 组织的周报：逐个抓取组织仓库，分页遍历当前账号可见仓库的可见分支提交，按 commit SHA 去重，过滤技术噪音，并转换成用户能看懂的功能点。
+抓取一个或多个 Gitea 组织的提交记录，生成用户能看懂的功能周报。全部分支分页抓取、按 SHA 去重、截断自检、高产仓库停更核验、提交清单展开、周报体检都已经封装成技能内脚本，换设备后配好凭据即可直接跑。
 
 ## 安装
 
@@ -8,16 +8,46 @@
 npx skills add ayflying/ai-skills --skill gitea-weekly-report
 ```
 
-## 使用要点
+只需 Python 3.9+，无第三方依赖。
 
-- 支持多个组织名或组织 URL，例如 `esm`、`game_server`。
-- 默认“上周”按自然周计算：上周一 `00:00:00` 到本周一 `00:00:00`。
-- 仓库列表接口失败时，改用 `/repos/search` 并按 `owner.login == org` 过滤。
-- 仓库、搜索、分支、commits 均须分页；搜索分页不能因当前页 owner 过滤后为空而停止。先完整读取可见分支列表，再逐分支抓取。
-- **页大小以实际返回为准**：服务端常见单页硬上限 50 条（传 `limit=100` 也只回 50），判末页要用第一页实际条数作基准，不能拿 `limit` 判断，否则提交会被静默截断。
-- 某仓库提交数正好是 50 的整数倍时先做截断自检；合并后校验 `uniq_sha == len(commits)`，防止重复页虚高。
-- 失败页不能当作空结果。缺权限、已删除分支或抓取失败时报告覆盖缺口，只能输出部分周报，不宣称组织全量。
-- 判定“无提交”只认 commits 接口的 `commit.committer.date`，不用仓库 `updated_at`；同仓两次查询不一致按数据滞后处理。
-- 输出正式周报前会做提交数量校验和前 7 天 lookback 检查。
+## 四步跑完
 
-详细规则见 [SKILL.md](SKILL.md)。
+```bash
+# 1. 抓取（不传时间参数 = 上周自然周；计划任务建议用 --last-week-start 固定某一周）
+python scripts/gitea_weekly.py --orgs esm,game_server --verify-dormant --out outputs/raw.json
+
+# 2. 展开成提交清单，写作时只读这一份
+python scripts/digest_commits.py outputs/raw.json --md --hide-noise --full-body --out outputs/digest.md
+
+# 3. 按 SKILL.md 的规则写周报
+
+# 4. 体检，ERROR 必须清零
+python scripts/lint_report.py outputs/report.md --inactive-in outputs/raw.json --strict
+```
+
+计划任务可直接用 `scripts/build_prompt.py` 生成完整提示词（已内嵌站点、组织、时间窗与各步命令），粘贴即用，不再依赖本机固定路径。
+
+## 常用参数
+
+| 参数 | 说明 |
+|------|------|
+| `--base-url` / `GITEA_BASE_URL` | Gitea 站点，默认 `https://gitea.adesk.com` |
+| `--orgs a,b` | 组织，默认 `esm,game_server` |
+| `--last-week-start YYYY-MM-DD` | 固定某一周的周一，计划任务用 |
+| `--since` / `--until` | 任意时间窗，左闭右开 |
+| `--verify-dormant` | 高产仓库 0 提交时核验最近提交，区分真停更与抓取故障 |
+| `--strict` | 抓取失败或有缺口时以非零码退出 |
+
+凭据来源：`~/.git-credentials`（自动读取）、环境变量 `GITEA_USER` / `GITEA_TOKEN`，或 `--user/--token`。
+
+## 脚本
+
+| 文件 | 作用 |
+|------|------|
+| `scripts/gitea_weekly.py` | 抓取，输出结构化 JSON（meta / repos / inactive_by_org / dormant_checks） |
+| `scripts/digest_commits.py` | 原始 JSON → 提交清单，标出噪音提交 |
+| `scripts/lint_report.py` | 周报体检：版本号、内部黑话、auto-test 分端、空章节、与抓取结果交叉核对 |
+| `scripts/build_prompt.py` | 生成计划任务提示词 |
+| `scripts/test_gitea_weekly.py` | 离线单测，`python -m unittest discover -s scripts -p "test_*.py"` |
+
+规则细节（输出格式、说人话对照表、分页与 0 条判定）见 [SKILL.md](SKILL.md)。

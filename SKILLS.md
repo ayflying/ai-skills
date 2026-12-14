@@ -36,7 +36,8 @@ ai-skills/
         └── scripts/       # Python 脚本
     ├── gitea-weekly-report/ # Gitea 周报生成技能
         ├── SKILL.md       # 技能核心文档
-        └── README.md      # 技能说明
+        ├── README.md      # 技能说明
+        └── scripts/       # 抓取、清单展开、周报体检、计划任务提示词
     ├── teambition-bug/    # Teambition Bug 直连 API 技能
         ├── SKILL.md       # 技能核心文档
         ├── README.md      # 技能说明
@@ -146,9 +147,15 @@ ai-skills/
 - 按实际返回页大小判定末页，命中页大小整数倍时执行截断自检，避免提交被静默截断
 - 根据自然周时间范围过滤 commit 记录，并明确输出日期范围
 - 0 条结果先区分鉴权、TLS 证书与 API 路径故障，再判定真实停更，不把抓取故障写成空周报
-- 支持仓库列表接口 fallback 与 lookback 遗漏检查
-- 将技术描述自动转换为 C端业务功能说明
-- 生成格式化的 Markdown 周报
+- 支持仓库列表接口 fallback 与高产仓库停更核验
+- 将技术描述自动转换为 C端业务功能说明，并提供体检脚本拦截版本号与内部黑话
+- 生成格式化的 Markdown 周报，可直接用于计划任务
+
+**脚本**:
+- `scripts/gitea_weekly.py`：抓取并输出结构化 JSON
+- `scripts/digest_commits.py`：原始 JSON 展开为提交清单
+- `scripts/lint_report.py`：周报格式与措辞体检
+- `scripts/build_prompt.py`：生成计划任务提示词
 
 **使用方式**:
 详见 [技能说明](skills/gitea-weekly-report/SKILL.md)
